@@ -28,6 +28,7 @@
         }
 
         .touch-key,
+        #touch-size,
         #touch-toggle {
             position: fixed;
             z-index: 9999;
@@ -53,6 +54,19 @@
 
         .touch-key.pressed {
             background: #fff7;
+        }
+
+        body.big .touch-key,
+        body.big #touch-size,
+        body.big #touch-toggle {
+            opacity: 0.55;
+        }
+
+        #touch-size {
+            top: 6px;
+            left: 6px;
+            padding: 6px 10px;
+            font-size: 13px;
         }
 
         #touch-toggle {
@@ -203,10 +217,23 @@
             }));
         }
 
-        const isMobile = navigator.maxTouchPoints > 0 && /Android|iPhone|iPad/i.test(navigator.userAgent);
+        // Touch screens, also when the browser asks for the desktop site. ?pc forces no controls, ?movil forces them
+        const forced = new URLSearchParams(location.search);
+        const isMobile = forced.has("movil") || (!forced.has("pc") &&
+            (navigator.maxTouchPoints > 0 || "ontouchstart" in window));
 
         // Phones: a small stage (at most 400x300) avoids crashes on weak devices
+        let bigStage = true;
+        try { bigStage = localStorage.getItem("tfmStage") !== "small"; } catch (e) { }
+
         function fitMobileStage(player) {
+            document.body.classList.toggle("big", bigStage);
+            if (bigStage) {
+                // Full screen, same as on the PC
+                player.style.width = "100vw";
+                player.style.height = "100vh";
+                return;
+            }
             const width = Math.floor(Math.min(400, window.innerWidth, window.innerHeight * 4 / 3));
             player.style.width = width + "px";
             player.style.height = Math.floor(width * 3 / 4) + "px";
@@ -216,6 +243,12 @@
         function addTouchControls(player) {
             const held = new Map(); // key -> ids of the fingers holding it
             const buttons = [];
+
+            // Inside Ruffle's shadow root, so the controls also show in its own fullscreen mode
+            const root = player.shadowRoot || document.body;
+            const style = document.createElement("style");
+            style.textContent = document.querySelector("style").textContent.replace(/body\.big /g, "");
+            root.appendChild(style);
 
             function send(type, key) {
                 window.dispatchEvent(new KeyboardEvent(type, { key: key, code: key, bubbles: true, cancelable: true }));
@@ -229,7 +262,7 @@
             }
 
             function makeButton(label, key, position) {
-                const button = document.body.appendChild(document.createElement("div"));
+                const button = root.appendChild(document.createElement("div"));
                 button.className = "touch-key";
                 button.textContent = label;
                 button.dataset.key = key;
@@ -269,7 +302,18 @@
             window.addEventListener("blur", releaseAll);
             document.addEventListener("visibilitychange", releaseAll);
 
-            const toggle = document.body.appendChild(document.createElement("button"));
+            const size = root.appendChild(document.createElement("button"));
+            size.id = "touch-size";
+            const showSize = () => size.textContent = bigStage ? "Tamaño: grande" : "Tamaño: pequeño";
+            showSize();
+            size.onclick = () => {
+                bigStage = !bigStage;
+                try { localStorage.setItem("tfmStage", bigStage ? "big" : "small"); } catch (e) { }
+                showSize();
+                fitMobileStage(player);
+            };
+
+            const toggle = root.appendChild(document.createElement("button"));
             toggle.id = "touch-toggle";
             toggle.textContent = "Ocultar controles";
             toggle.onclick = () => {
