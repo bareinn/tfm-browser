@@ -29,7 +29,26 @@ function getMimeType(filePath) {
 }
 
 const server = http.createServer((req, res) => {
-    const reqUrl = req.url;
+    let reqUrl = req.url;
+
+    if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Transformice-Url'
+        });
+        res.end();
+        return;
+    }
+
+    if (reqUrl === '/api/proxy') {
+        reqUrl = req.headers['transformice-url'];
+        if (!reqUrl || !reqUrl.startsWith('/')) {
+            res.writeHead(400, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+            res.end('Transformice-Url header missing or invalid');
+            return;
+        }
+    }
 
     if (reqUrl === '/' || reqUrl === '/index.html') {
         const filePath = path.join(__dirname, 'index.html');
@@ -59,7 +78,7 @@ const server = http.createServer((req, res) => {
         console.log(`Proxying request to: ${targetUrl}`);
 
         https.get(targetUrl, (proxyRes) => {
-            const mimeType = getMimeType(reqUrl);
+            const mimeType = getMimeType(reqUrl.split('?')[0]);
             res.writeHead(proxyRes.statusCode, {
                 'Content-Type': mimeType,
                 'Access-Control-Allow-Origin': '*'

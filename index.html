@@ -21,9 +21,13 @@
     <div id='ruffle'></div>
     <script src="https://unpkg.com/@ruffle-rs/ruffle"></script>
     <script>
-        let tfmResourceProxy = prompt("Enter TFM resource proxy address:", "https://tfm-resource-proxy.vercel.app/api/proxy");
+        const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
+        const defaultResourceProxy = isLocal
+            ? location.origin + "/api/proxy"
+            : "https://tfm-resource-proxy.vercel.app/api/proxy";
+        let tfmResourceProxy = prompt("Enter TFM resource proxy address:", defaultResourceProxy);
         if (tfmResourceProxy == null || tfmResourceProxy == "") {
-            tfmResourceProxy = "https://tfm-resource-proxy.vercel.app/api/proxy";
+            tfmResourceProxy = defaultResourceProxy;
         }
 
         let websockifyIp = prompt("Enter websockify address:", "localhost:8000");
@@ -35,9 +39,11 @@
             const changeUrl = function (url) {
                 console.log('Original URL:', url);
                 // Rewrite transformice.com URLs to proxy server (change to localhost:3000 if you run server.js!!!)
-                if (url.includes('transformice.com')) {
+                const host = new URL(url, location.href).hostname;
+                if (host === 'transformice.com' || host.endsWith('.transformice.com')) {
                     const proxyUrl = tfmResourceProxy;
-                    const path = new URL(url).pathname;
+                    const parsed = new URL(url);
+                    const path = parsed.pathname + parsed.search;
                     console.log('Proxy URL:', proxyUrl);
                     console.log('Original path:', path);
                     return {
@@ -52,9 +58,9 @@
                 let args = Array.from(arguments);
                 let url, options = {};
 
-                if (typeof args[0] === "string") {
+                if (typeof args[0] === "string" || args[0] instanceof URL) {
                     // Argument is a raw URL string
-                    const changed = changeUrl(args[0]);
+                    const changed = changeUrl(String(args[0]));
                     if (typeof changed !== 'string') {
                         url = changed.proxyUrl;
                         options = {
@@ -85,6 +91,9 @@
                 return originalFetch.apply(window, args);
             };
         })(window.fetch);
+        // Accepts "host:port" (ws) or a full ws:// / wss:// address
+        const websockifyBase = /^wss?:\/\//.test(websockifyIp) ? websockifyIp : "ws://" + websockifyIp;
+
         function generateSocketProxyConfig() {
             const ipRoutes = [
                 ["51.38.60.113", "a"],
@@ -105,7 +114,7 @@
                     proxyConfigs.push({
                         host: ipRoute[0],
                         port: port[0],
-                        proxyUrl: "ws://" + websockifyIp + "/?token=" + ipRoute[1] + "-" + port[1]
+                        proxyUrl: websockifyBase.replace(/\/$/, "") + "/?token=" + ipRoute[1] + "-" + port[1]
                     });
                 });
             });
