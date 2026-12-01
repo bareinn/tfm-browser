@@ -14,6 +14,61 @@
             margin: 0;
             padding: 0;
         }
+
+        /* Phone mode */
+        body.mobile {
+            background: #111;
+            overflow: hidden;
+            overscroll-behavior: none;
+        }
+
+        body.mobile #ruffle {
+            display: flex;
+            justify-content: center;
+        }
+
+        .touch-key,
+        #touch-toggle {
+            position: fixed;
+            z-index: 9999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 2px solid #fff6;
+            border-radius: 16px;
+            background: #fff2;
+            color: #fff;
+            font: 28px sans-serif;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        .touch-key {
+            width: 84px;
+            height: 84px;
+            bottom: 24px;
+        }
+
+        .touch-key.pressed {
+            background: #fff7;
+        }
+
+        #touch-toggle {
+            top: 6px;
+            right: 6px;
+            padding: 6px 10px;
+            font-size: 13px;
+        }
+
+        /* Portrait: scale the buttons so all four fit */
+        @media (orientation: portrait) {
+            .touch-key {
+                width: 20vw;
+                height: 20vw;
+            }
+        }
     </style>
 </head>
 
@@ -21,19 +76,62 @@
     <div id='ruffle'></div>
     <script src="https://unpkg.com/@ruffle-rs/ruffle"></script>
     <script>
-        const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
-        const defaultResourceProxy = isLocal
-            ? location.origin + "/api/proxy"
-            : "https://tfm-resource-proxy.vercel.app/api/proxy";
-        let tfmResourceProxy = prompt("Enter TFM resource proxy address:", defaultResourceProxy);
-        if (tfmResourceProxy == null || tfmResourceProxy == "") {
-            tfmResourceProxy = defaultResourceProxy;
+        // Served by server.js: use its addresses without asking
+        const isLocal = location.port === "3000";
+
+        function ask(question, fallback) {
+            return isLocal ? fallback : (prompt(question, fallback) || fallback);
         }
 
-        let websockifyIp = prompt("Enter websockify address:", "localhost:8000");
-        if (websockifyIp == null || websockifyIp == "") {
-            websockifyIp = "localhost:8000";
-        }
+        const tfmResourceProxy = ask("Enter TFM resource proxy address:", isLocal
+            ? location.origin + "/api/proxy"
+            : "https://tfm-resource-proxy.vercel.app/api/proxy");
+        const websockifyIp = ask("Enter websockify address:",
+            isLocal ? location.hostname + ":8000" : "localhost:8000");
+
+        // Ruffle only connects to servers listed at startup. When it reports an
+        // unknown one, save it through server.js and offer to reload.
+        (function () {
+            const seen = new Set();
+
+            function notice(text, canReload) {
+                let box = document.getElementById("notice");
+                if (!box) {
+                    box = document.body.appendChild(document.createElement("div"));
+                    box.id = "notice";
+                    box.style.cssText = "position:fixed;top:8px;left:8px;right:8px;z-index:99999;padding:10px;background:#222;color:#fff;font:14px sans-serif;text-align:center";
+                }
+                box.textContent = text + " ";
+                if (canReload) {
+                    const button = box.appendChild(document.createElement("button"));
+                    button.textContent = "Recargar";
+                    button.style.cssText = "padding:6px 14px";
+                    button.onclick = () => location.reload();
+                }
+            }
+
+            const originalFetch = window.fetch.bind(window);
+            ["log", "warn", "error"].forEach((name) => {
+                const original = console[name];
+                console[name] = function (...args) {
+                    original.apply(console, args);
+                    const match = String(args[0]).match(/Missing WebSocket proxy for host ([\d.]+), port (\d+)/);
+                    if (!match || !isLocal || seen.has(match[1])) return;
+                    seen.add(match[1]);
+                    originalFetch("/learn", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ host: match[1], port: Number(match[2]) })
+                    }).then((response) => {
+                        if (!response.ok) throw new Error("HTTP " + response.status);
+                        notice("Servidor nuevo guardado: " + match[1], true);
+                    }).catch((err) => {
+                        seen.delete(match[1]);
+                        notice("No se pudo guardar " + match[1] + " (" + err.message + ")", false);
+                    });
+                };
+            });
+        })();
 
         (function (originalFetch) {
             const changeUrl = function (url) {
@@ -94,45 +192,118 @@
         // Accepts "host:port" (ws) or a full ws:// / wss:// address
         const websockifyBase = /^wss?:\/\//.test(websockifyIp) ? websockifyIp : "ws://" + websockifyIp;
 
-        function generateSocketProxyConfig() {
-            const ipRoutes = [ ["149.202.95.78", "m"], ["149.202.72.87", "l"], ["51.255.206.88", "k"], ["51.195.117.72", "j"],
-                ["51.38.60.113", "a"],
-                ["51.77.132.45", "b"],
-                ["37.187.79.102", "c"],
-                ["213.32.6.141", "d"],
-                ["57.128.182.226", "e"],
-                ["54.36.208.147", "f"],
-                ["54.36.103.104", "g"],
-                ["54.36.103.206", "h"], ["198.244.232.100", "i"],
-            ];
-
-            const ports = [[11801, "1"], [12801, "2"], [13801, "3"], [14801, "4"]];
-            const proxyConfigs = [];
-
-            ipRoutes.forEach(ipRoute => {
-                ports.forEach(port => {
-                    proxyConfigs.push({
-                        host: ipRoute[0],
-                        port: port[0],
-                        proxyUrl: websockifyBase.replace(/\/$/, "") + "/?token=" + ipRoute[1] + "-" + port[1]
-                    });
-                });
-            });
-
-            return proxyConfigs;
+        async function loadSocketProxyConfig() {
+            const response = await fetch("routes.json", { cache: "no-store" });
+            if (!response.ok) throw new Error("routes.json: HTTP " + response.status);
+            const base = websockifyBase.replace(/\/$/, "");
+            return (await response.json()).map((route) => ({
+                host: route.host,
+                port: route.port,
+                proxyUrl: base + "/?token=" + route.token
+            }));
         }
 
-        window.RufflePlayer.config = {
-            autoplay: "on", logLevel: "warn",
-            socketProxy: generateSocketProxyConfig(),
-            letterbox: "off",
-            unmuteOverlay: "hidden"
-        };
+        const isMobile = navigator.maxTouchPoints > 0 && /Android|iPhone|iPad/i.test(navigator.userAgent);
 
-        var ruffle = window.RufflePlayer.newest();
-        var player = Object.assign(document.getElementById('ruffle').appendChild(ruffle.createPlayer()), { style: "width: 100vw; height: 100vh;" });
+        // Phones: a small stage (at most 400x300) avoids crashes on weak devices
+        function fitMobileStage(player) {
+            const width = Math.floor(Math.min(400, window.innerWidth, window.innerHeight * 4 / 3));
+            player.style.width = width + "px";
+            player.style.height = Math.floor(width * 3 / 4) + "px";
+        }
 
-        player.load({ url: 'https://transformice.com/TransformiceChargeur.swf' });
+        // On-screen arrows that send the same keyboard events Ruffle listens for
+        function addTouchControls(player) {
+            const held = new Map(); // key -> ids of the fingers holding it
+            const buttons = [];
+
+            function send(type, key) {
+                window.dispatchEvent(new KeyboardEvent(type, { key: key, code: key, bubbles: true, cancelable: true }));
+            }
+
+            function release(key, id, button) {
+                const fingers = held.get(key);
+                if (!fingers || !fingers.delete(id) || fingers.size) return;
+                button.classList.remove("pressed");
+                send("keyup", key);
+            }
+
+            function makeButton(label, key, position) {
+                const button = document.body.appendChild(document.createElement("div"));
+                button.className = "touch-key";
+                button.textContent = label;
+                button.dataset.key = key;
+                Object.assign(button.style, position);
+                held.set(key, new Set());
+                // Keep the browser from moving focus away from the game
+                ["touchstart", "mousedown", "contextmenu"].forEach((name) =>
+                    button.addEventListener(name, (e) => e.preventDefault(), { passive: false }));
+                button.addEventListener("pointerdown", (e) => {
+                    e.preventDefault();
+                    button.setPointerCapture(e.pointerId);
+                    // Ruffle ignores keys unless the player has focus
+                    if (document.activeElement !== player) player.focus();
+                    const fingers = held.get(key);
+                    const first = fingers.size === 0;
+                    fingers.add(e.pointerId);
+                    if (first) {
+                        button.classList.add("pressed");
+                        send("keydown", key);
+                    }
+                });
+                ["pointerup", "pointercancel", "lostpointercapture"].forEach((name) =>
+                    button.addEventListener(name, (e) => release(key, e.pointerId, button)));
+                buttons.push(button);
+            }
+
+            makeButton("\u25C0", "ArrowLeft", { left: "3vw" });
+            makeButton("\u25B6", "ArrowRight", { left: "calc(3vw + min(96px, 23vw))" });
+            makeButton("\u25BC", "ArrowDown", { right: "calc(3vw + min(96px, 23vw))" });
+            makeButton("\u25B2", "ArrowUp", { right: "3vw" });
+
+            function releaseAll() {
+                buttons.forEach((button) => {
+                    Array.from(held.get(button.dataset.key)).forEach((id) => release(button.dataset.key, id, button));
+                });
+            }
+            window.addEventListener("blur", releaseAll);
+            document.addEventListener("visibilitychange", releaseAll);
+
+            const toggle = document.body.appendChild(document.createElement("button"));
+            toggle.id = "touch-toggle";
+            toggle.textContent = "Ocultar controles";
+            toggle.onclick = () => {
+                releaseAll();
+                const hide = buttons[0].style.display !== "none";
+                buttons.forEach((button) => button.style.display = hide ? "none" : "");
+                toggle.textContent = hide ? "Mostrar controles" : "Ocultar controles";
+            };
+        }
+
+        loadSocketProxyConfig().then((socketProxy) => {
+            window.RufflePlayer.config = {
+                autoplay: "on",
+                logLevel: "warn",
+                socketProxy: socketProxy,
+                letterbox: "off",
+                unmuteOverlay: "hidden"
+            };
+            if (isMobile) window.RufflePlayer.config.quality = "low";
+
+            const ruffle = window.RufflePlayer.newest();
+            const player = Object.assign(document.getElementById('ruffle').appendChild(ruffle.createPlayer()), { style: "width: 100vw; height: 100vh;" });
+
+            if (isMobile) {
+                document.body.classList.add("mobile");
+                fitMobileStage(player);
+                window.addEventListener("resize", () => fitMobileStage(player));
+                addTouchControls(player);
+            }
+
+            player.load({ url: 'https://transformice.com/TransformiceChargeur.swf' });
+        }).catch((err) => {
+            document.body.textContent = "No se pudo cargar la lista de servidores: " + err.message;
+        });
     </script>
 </body>
 

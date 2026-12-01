@@ -9,4 +9,4 @@ COPY . .
 
 EXPOSE 8000 3000
 
-CMD ["sh", "-c", "websockify 0.0.0.0:8000 --token-plugin TokenFile --token-source proxypaths & exec node server.js"]
+CMD ["sh", "-c", "websockify 0.0.0.0:8000 --token-plugin TokenFile --token-source proxypaths & exec node server.js 0.0.0.0"]
