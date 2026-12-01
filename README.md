@@ -78,6 +78,16 @@ Terminal 2:
 node server.js
 ```
 
+### Quick reference
+Use two windows (or terminals), both inside the repository folder (for example `$HOME\tfm-browser` on Windows or `~/tfm-browser` on Linux).
+
+| Use | `node` | `websockify` | Address |
+|---|---|---|---|
+| This computer only | `node server.js` | `py -m websockify 127.0.0.1:8000 --token-plugin TokenFile --token-source proxypaths` | `http://localhost:3000` |
+| This computer and a phone | `node server.js 192.168.0.10` | `py -m websockify 192.168.0.10:8000 --token-plugin TokenFile --token-source proxypaths` | `http://192.168.0.10:3000` |
+
+`192.168.0.10` is an example: use your computer's local IP. On Linux, write `websockify ...` instead of `py -m websockify ...`. The phone setup also needs the firewall rule described in [Playing from a phone](#playing-from-a-phone).
+
 ### Websocket proxy
 `websockify` reads `proxypaths` (lines like `a-1: 51.38.60.113:11801`) to know which game servers a token maps to. It rereads the file on every connection, so you do not need to restart it when the file changes.
 
